@@ -1,0 +1,15 @@
+{
+  "filename": "CleanYourTV-v3.6.0.apk",
+  "packageID": "com.gathin.tvhome",
+  "version": "3.6",
+  "versionCode": "15",
+  "minSDK": 26,
+  "author": "Gathin23",
+  "verifiedAt": "2026-11-27",
+  "sourceTag": "v3.6.0",
+  "sourceCommit": "f63a1ebcdcd63aae1ec1b6f62aa4d2a6858c116b",
+  "sourceURL": "https://github.com/Gathin23/cleanyourtv/tree/v3.6.0",
+  "signing": "локальная подпись Android Debug; издатель не подписывал APK",
+  "sha256": "1090da1d98f0ea7ab1752743b3c8af6433f4a75904fa9a6a26d3def40bf95857",
+  "certificateSHA256": "97eeeba7b3e4f61ec4ca3b3a33dd37e48dfe16ac9811c05f6b9a5cfabf83a5dc"
+}

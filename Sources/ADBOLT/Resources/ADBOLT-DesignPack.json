@@ -1,0 +1,18 @@
+{
+  "name": "ADBOLT Design Pack",
+  "version": 1,
+  "assets": {
+    "appIcon": "ADBOLT.icns",
+    "brandMark": "ADBOLT-logo.png",
+    "cleanYourTVIcon": "CleanYourTV-icon.jpg"
+  },
+  "palette": {
+    "background": "#090E13",
+    "surface": "#0E1318",
+    "accent": "#61F5C4",
+    "highlight": "#42D9F2",
+    "text": "#F4F8FA"
+  },
+  "iconStyle": "SF Symbols paired with native app icons",
+  "appearance": "dark graphite and midnight blue with vivid turquoise and cyan accents; no olive or swamp tones"
+}

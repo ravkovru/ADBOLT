@@ -62,8 +62,10 @@ Official references:
 ## Build and run
 
 ```sh
-./scripts/package-macos-app.sh
+./scripts/create-macos-installer.sh
 ```
+
+The script creates `outputs/ADBOLT-Installer-macOS-arm64.dmg`. Open it and drag `ADBOLT.app` onto the Applications shortcut. This is a drag-and-drop installer image; it does not run a privileged installer or change system settings. The app is ad-hoc signed and not notarized, so macOS may ask you to confirm its first launch in Privacy & Security.
 
 To rebuild the embedded CleanYourTV APK from its pinned official source, install JDK 17 and Android SDK Platform 34, then run `./scripts/build-cleanyourtv.sh`. The script checks the exact Git commit, runs the upstream release unit tests and lint, builds the APK, verifies its signing certificate and updates the manifest. This is only needed when updating the bundled CleanYourTV version; the repository already contains the APK resource, so normal ADBOLT packaging needs no Android SDK.
 

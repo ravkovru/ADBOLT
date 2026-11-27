@@ -8,6 +8,8 @@ release_dir="$scratch_dir/out/Products/Release"
 staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/adbolt-macos-package.XXXXXX")"
 trap 'rm -rf "$staging_dir"' EXIT
 app_dir="$staging_dir/ADBOLT.app"
+swift_home="$staging_dir/swift-home"
+mkdir -p "$swift_home"
 
 cd "$project_dir"
 apk="$project_dir/Sources/ADBOLT/Resources/CleanYourTV-v3.6.0.apk"
@@ -22,7 +24,8 @@ if [[ "$actual_sha" != "$expected_sha" ]]; then
   echo 'Embedded CleanYourTV APK does not match its SHA-256 manifest. Rebuild it with ./scripts/build-cleanyourtv.sh.' >&2
   exit 3
 fi
-swift build -c release --disable-sandbox --scratch-path "$scratch_dir"
+HOME="$swift_home" swift build -c release --disable-sandbox --scratch-path "$scratch_dir" \
+  --cache-path "$swift_home/cache" --config-path "$swift_home/config" --security-path "$swift_home/security"
 resource_bundle="$release_dir/ADBOLT_ADBOLT.bundle"
 executable="$release_dir/ADBOLT"
 if [[ ! -x "$executable" || ! -d "$resource_bundle" ]]; then

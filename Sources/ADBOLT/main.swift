@@ -692,6 +692,9 @@ final class ADBModel: ObservableObject {
         tvInspectionDeviceID = id
         tvInspectionLoading = true
         tvInspectionStatus = "Считываю характеристики Android TV…"
+        tvInspectionSignals = []
+        tvInspectionProperties = [:]
+        cleanYourTVAPKReady = nil
         let path = adbPath
         Task.detached { [weak self] in
             let propsResult = await Self.execute(path: path, args: ["-s", id, "shell", "getprop"])
@@ -1049,6 +1052,7 @@ struct MainView: View {
     @State private var transferProgress = 0.0
     @State private var selectedAPKFile: APKFileSelection?
     @State private var replaceExistingAPK = false
+    @State private var cleanYourTVManualOverrideDeviceID: String?
 
     private let mint = Color(red: 0.38, green: 0.96, blue: 0.77)
     private let bg = Color(red: 0.035, green: 0.055, blue: 0.075)
@@ -1306,6 +1310,7 @@ struct MainView: View {
         let props = model.tvInspectionProperties
         let api = Int(props["ro.build.version.sdk"] ?? "")
         let confirmedTV = model.tvInspectionStatus.hasPrefix("Android TV / TV-устройство обнаружено")
+        let tvCandidate = confirmedTV || model.tvInspectionStatus.hasPrefix("Возможно, Android TV")
         return VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 11) {
                 Image(systemName: "tv.and.mediabox").font(.system(size: 20)).foregroundStyle(mint).frame(width: 42, height: 42).background(mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
@@ -1336,7 +1341,15 @@ struct MainView: View {
                 }
             }
 
-            if confirmedTV {
+            if !tvCandidate && cleanYourTVManualOverrideDeviceID != device.id {
+                Button { cleanYourTVManualOverrideDeviceID = device.id } label: {
+                    Label("Показать CleanYourTV без проверки модели", systemImage: "sparkles.tv")
+                }
+                .buttonStyle(.bordered)
+                .help("Используйте, если это Android TV, но система не сообщила TV-признаки.")
+            }
+
+            if tvCandidate || cleanYourTVManualOverrideDeviceID == device.id {
                 Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
                 HStack(alignment: .top, spacing: 10) {
                     if let iconURL = Bundle.module.url(forResource: "CleanYourTV-icon", withExtension: "jpg"),
@@ -1368,9 +1381,11 @@ struct MainView: View {
                         Button { requestCleanYourTVInstall(apk, device: device) } label: {
                             Label(model.cleanYourTVInstalled ? "Переустановить в один шаг" : "Установить из ADBOLT", systemImage: "square.and.arrow.down")
                         }.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(bg)
-                            .disabled(model.isBusy || !confirmedTV || (apk.minSDK != nil && api != nil && apk.minSDK! > api!))
+                            .disabled(model.isBusy || (apk.minSDK != nil && api != nil && apk.minSDK! > api!))
                         externalLink("Исходники", url: "https://github.com/Gathin23/cleanyourtv/tree/v3.6.0")
                     }
+                    Text("Проверка совместимости модели не требуется. ADBOLT сверяет минимальную версию Android и SHA‑256; окончательное решение об установке принимает Android.")
+                        .font(.system(size: 8)).foregroundStyle(.white.opacity(0.43)).fixedSize(horizontal: false, vertical: true)
                     Text("Сборка из исходников v3.6.0 · подпись локальная Android Debug, не подпись издателя. Обновить поверх приложения с другой подписью Android не позволит; текущая версия не удаляется.")
                         .font(.system(size: 8)).foregroundStyle(.white.opacity(0.43)).fixedSize(horizontal: false, vertical: true)
                     Text("Автор проекта: \(apk.author) · источник и пакет проверены \(apk.verifiedAt)")
@@ -1415,7 +1430,7 @@ struct MainView: View {
     private var deviceList: some View {
         VStack(spacing: 0) {
             ForEach(model.devices) { device in
-                Button { model.selectedID = device.id } label: {
+                Button { selectDevice(device) } label: {
                     HStack(spacing: 14) {
                         RoundedRectangle(cornerRadius: 11).fill(mint.opacity(0.1)).frame(width: 42, height: 42).overlay(Image(systemName: "iphone.gen3").font(.system(size: 19)).foregroundStyle(mint))
                         VStack(alignment: .leading, spacing: 4) { Text(device.model).font(.system(size: 13, weight: .semibold)); Text(device.id).font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.38)); if let address = device.wifiAddress { Text("Wi‑Fi: \(address)").font(.system(size: 9, design: .monospaced)).foregroundStyle(mint.opacity(0.72)) } }
@@ -1428,6 +1443,13 @@ struct MainView: View {
                 if device.id != model.devices.last?.id { Rectangle().fill(.white.opacity(0.06)).frame(height: 1).padding(.leading, 68) }
             }
         }.background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.06), lineWidth: 1))
+    }
+
+    private func selectDevice(_ device: Device) {
+        model.selectedID = device.id
+        if device.isOnline && model.tvInspectionDeviceID != device.id {
+            model.inspectAndroidTV(deviceID: device.id)
+        }
     }
 
     private var activityCard: some View {
@@ -2110,13 +2132,14 @@ struct MainView: View {
     private func requestCleanYourTVInstall(_ apk: CleanYourTVAPKInfo, device: Device) {
         guard model.selectedID == device.id,
               model.tvInspectionDeviceID == device.id,
-              model.tvInspectionStatus.hasPrefix("Android TV / TV-устройство обнаружено"),
+              (!model.tvInspectionSignals.isEmpty || cleanYourTVManualOverrideDeviceID == device.id),
               device.isOnline else {
-            model.output = "Установка отменена: устройство не подтверждено как Android TV или уже не выбрано."
+            model.output = "Установка отменена: устройство уже не выбрано или отключено."
             return
         }
         let action = model.cleanYourTVInstalled ? "переустановить" : "установить"
-        let message = "Устройство: \(device.model) (\(device.id)).\nДействие: \(action) CleanYourTV без предварительного удаления текущей версии.\nPackage ID: com.gathin.tvhome.\nВерсия: \(apk.version) (\(apk.versionCode)); минимальная версия Android: API \(apk.minSDK ?? 26).\nАвтор проекта: \(apk.author). Источник: \(apk.sourceURL), тег \(apk.sourceTag), commit \(apk.sourceCommit), проверено \(apk.verifiedAt).\nAPK: \(apk.url.lastPathComponent) · SHA-256 \(apk.fileSHA256).\nПодпись: \(apk.signing), отпечаток сертификата \(apk.certificateSHA256).\n\nБудет выполнен adb install -r только для выбранного устройства. Издатель не подписывал эту сборку. Если установленная версия подписана другим ключом, Android откажет; ADBOLT не удаляет её заранее."
+        let tvEvidence = model.tvInspectionSignals.isEmpty ? "не определены; пользователь выбрал показ APK вручную" : model.tvInspectionSignals.joined(separator: "; ")
+        let message = "Устройство: \(device.model) (\(device.id)).\nTV-признаки: \(tvEvidence).\nДействие: \(action) CleanYourTV без предварительного удаления текущей версии.\nPackage ID: com.gathin.tvhome.\nВерсия: \(apk.version) (\(apk.versionCode)); минимальная версия Android: API \(apk.minSDK ?? 26).\nСовместимость по модели/codename не проверяется и не требуется; проверены целостность APK и минимальный API. Android проверит подпись и возможность установки.\nАвтор проекта: \(apk.author). Источник: \(apk.sourceURL), тег \(apk.sourceTag), commit \(apk.sourceCommit), проверено \(apk.verifiedAt).\nAPK: \(apk.url.lastPathComponent) · SHA-256 \(apk.fileSHA256).\nПодпись: \(apk.signing), отпечаток сертификата \(apk.certificateSHA256).\n\nБудет выполнен adb install -r только для выбранного устройства. Издатель не подписывал эту сборку. Если установленная версия подписана другим ключом, Android откажет; ADBOLT не удаляет её заранее."
         confirmAction = PendingAction(title: "Подтвердите: \(action) CleanYourTV?", message: message, run: { model.installCleanYourTV(apk, deviceID: device.id) })
     }
     private func pullFile() {

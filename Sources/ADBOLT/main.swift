@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import CoreImage.CIFilterBuiltins
 import CryptoKit
 
@@ -72,6 +73,14 @@ struct CleanYourTVAPKInfo: Identifiable, Sendable {
     let verifiedAt: String
     let signing: String
     var id: String { url.path }
+}
+
+struct APKFileSelection: Identifiable, Sendable {
+    let url: URL
+    let byteCount: Int64
+    let sha256: String
+    var id: String { url.path }
+    var sizeDescription: String { ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file) }
 }
 
 private struct CleanYourTVBuildManifest: Decodable {
@@ -176,6 +185,9 @@ final class ADBModel: ObservableObject {
     @Published var cleanYourTVInstalled = false
     @Published var cleanYourTVVersion = ""
     @Published var cleanYourTVAPKReady: CleanYourTVAPKInfo?
+    @Published var animationSettingsStatus = "Настройки анимации ещё не считаны."
+    @Published var animationSettingsSnapshot: [String: String] = [:]
+    @Published var animationSettingsDeviceID: String?
 
     var selected: Device? { devices.first { $0.id == selectedID } }
 
@@ -312,6 +324,92 @@ final class ADBModel: ObservableObject {
             }
             self.output = "Очистка кеша • \(cleared.count) успешно, \(failed.count) недоступно\n" + (cleared.isEmpty ? "" : "Очищено:\n" + cleared.joined(separator: "\n")) + (failed.isEmpty ? "" : "\n\nНе очищено (ADB run-as недоступен):\n" + failed.joined(separator: "\n"))
             self.selectedCachePackages = []
+        }
+    }
+
+    private static let animationSettingKeys = [
+        "window_animation_scale",
+        "transition_animation_scale",
+        "animator_duration_scale"
+    ]
+
+    func inspectAnimationSettings(deviceID: String) {
+        guard selectedID == deviceID, devices.contains(where: { $0.id == deviceID && $0.isOnline }) else {
+            animationSettingsStatus = "Выберите подключённое устройство для чтения настроек."
+            return
+        }
+        let preserveRestorePoint = animationSettingsDeviceID == deviceID && animationSettingsSnapshot.count == Self.animationSettingKeys.count
+        animationSettingsStatus = "Считываю три параметра анимации…"
+        Task { @MainActor in
+            var snapshot: [String: String] = [:]
+            var errors: [String] = []
+            for key in Self.animationSettingKeys {
+                await withCheckedContinuation { continuation in
+                    run(["shell", "settings", "get", "global", key], device: deviceID, status: "Чтение (key)…") { result in
+                        switch result {
+                        case .success(let value): snapshot[key] = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        case .failure(let error): errors.append("\(key): \(error.localizedDescription)")
+                        }
+                        continuation.resume()
+                    }
+                }
+            }
+            if !preserveRestorePoint { animationSettingsSnapshot = snapshot }
+            animationSettingsDeviceID = errors.isEmpty || preserveRestorePoint ? deviceID : nil
+            if errors.isEmpty {
+                animationSettingsStatus = preserveRestorePoint
+                    ? "Текущие значения перечитаны; сохранён исходный снимок для возврата."
+                    : "Текущие значения прочитаны и сохранены для возврата."
+            } else {
+                animationSettingsStatus = "Не удалось прочитать все значения; изменение заблокировано. " + errors.joined(separator: "; ")
+            }
+        }
+    }
+
+    func setReducedAnimations(deviceID: String) {
+        updateAnimationSettings(deviceID: deviceID, values: Dictionary(uniqueKeysWithValues: Self.animationSettingKeys.map { ($0, "0.5") }), action: "Установлено 0,5×")
+    }
+
+    func restoreAnimationSettings(deviceID: String) {
+        guard animationSettingsDeviceID == deviceID, animationSettingsSnapshot.count == Self.animationSettingKeys.count else {
+            animationSettingsStatus = "Для этого устройства нет полного снимка исходных значений. Считайте параметры заново."
+            return
+        }
+        updateAnimationSettings(deviceID: deviceID, values: animationSettingsSnapshot, action: "Восстановление исходных значений")
+    }
+
+    private func updateAnimationSettings(deviceID: String, values: [String: String], action: String) {
+        guard selectedID == deviceID, devices.contains(where: { $0.id == deviceID && $0.isOnline }),
+              animationSettingsDeviceID == deviceID else {
+            animationSettingsStatus = "Настройка отменена: устройство изменилось или не подключено. Считайте параметры заново."
+            return
+        }
+        Task { @MainActor in
+            var changed: [String] = []
+            var failed: [String] = []
+            for key in Self.animationSettingKeys {
+                guard let value = values[key], value == "null" || value.range(of: #"^[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil else {
+                    failed.append("\(key): исходное значение не распознано")
+                    continue
+                }
+                await withCheckedContinuation { continuation in
+                    let args = value == "null"
+                        ? ["shell", "settings", "delete", "global", key]
+                        : ["shell", "settings", "put", "global", key, value]
+                    run(args, device: deviceID, status: "Изменение (key)…") { result in
+                        switch result {
+                        case .success: changed.append(key)
+                        case .failure(let error): failed.append("\(key): \(error.localizedDescription)")
+                        }
+                        continuation.resume()
+                    }
+                }
+            }
+            let lead = failed.isEmpty ? "\(action)." : "Изменено параметров: \(changed.count) из 3; часть не применена."
+            animationSettingsStatus = lead + (failed.isEmpty ? "" : " " + failed.joined(separator: "; "))
+            if failed.isEmpty && action.hasPrefix("Восстановление") {
+                animationSettingsStatus += " Исходные значения восстановлены."
+            }
         }
     }
 
@@ -702,6 +800,52 @@ final class ADBModel: ObservableObject {
         }
     }
 
+    func installAPKFile(_ file: APKFileSelection, deviceID: String, replaceExisting: Bool) {
+        guard selectedID == deviceID, devices.contains(where: { $0.id == deviceID && $0.isOnline }),
+              file.url.pathExtension.lowercased() == "apk" else {
+            output = "Установка отменена: выберите APK и подключённое устройство."
+            return
+        }
+        guard !isBusy else { output = "Дождитесь завершения текущей операции."; return }
+        let hasScopedAccess = file.url.startAccessingSecurityScopedResource()
+        isBusy = true
+        progress = "Проверяю APK перед отправкой…"
+        let path = adbPath
+        let serial = deviceID
+        let fullArgs = ["-s", serial, "install"] + (replaceExisting ? ["-r"] : []) + [file.url.path]
+        Task.detached { [weak self] in
+            let result: (text: String, status: Int32)
+            do {
+                let data = try Data(contentsOf: file.url, options: .mappedIfSafe)
+                let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                guard hash == file.sha256 else {
+                    result = ("Выбранный APK изменился после проверки. Выберите файл заново.", -2)
+                    await MainActor.run {
+                        if hasScopedAccess { file.url.stopAccessingSecurityScopedResource() }
+                        self?.isBusy = false
+                        self?.progress = ""
+                        self?.output = result.text
+                    }
+                    return
+                }
+                result = await Self.execute(path: path, args: fullArgs)
+            } catch {
+                result = ("Не удалось прочитать APK: \(error.localizedDescription)", -1)
+            }
+            await MainActor.run {
+                if hasScopedAccess { file.url.stopAccessingSecurityScopedResource() }
+                self?.isBusy = false
+                self?.progress = ""
+                guard let self else { return }
+                if result.status == 0 && result.text.localizedCaseInsensitiveContains("success") {
+                    self.output = "APK установлен: \(file.url.lastPathComponent) • \(deviceID)\n\(result.text)"
+                } else {
+                    self.output = "ADB не подтвердил установку APK на \(deviceID).\n\(result.text.isEmpty ? "Код завершения: \(result.status)" : result.text)"
+                }
+            }
+        }
+    }
+
     func openTVSystemUpdates(deviceID: String) {
         guard selectedID == deviceID, devices.contains(where: { $0.id == deviceID && $0.isOnline }) else {
             output = "Сначала выберите подключённое устройство."
@@ -903,6 +1047,8 @@ struct MainView: View {
     @State private var loaderConfirm: LoaderConfirmation?
     @State private var loaderTypedConfirmation = ""
     @State private var transferProgress = 0.0
+    @State private var selectedAPKFile: APKFileSelection?
+    @State private var replaceExistingAPK = false
 
     private let mint = Color(red: 0.38, green: 0.96, blue: 0.77)
     private let bg = Color(red: 0.035, green: 0.055, blue: 0.075)
@@ -1099,7 +1245,11 @@ struct MainView: View {
                     deviceFact("Подключение", selected.transport)
                     deviceFact("Серийный номер", selected.id)
                     if let address = selected.wifiAddress { deviceFact("Адрес Wi‑Fi", address) }
-                    HStack { Button("Проверить связь") { model.checkDevice(selected) }.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(bg).disabled(!selected.isOnline || model.isBusy); Text("Команды выполняются только на этом устройстве.").font(.system(size: 9)).foregroundStyle(.white.opacity(0.4)) }
+                    HStack {
+                        Button("Проверить связь") { model.checkDevice(selected) }.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(bg).disabled(!selected.isOnline || model.isBusy)
+                        devicePowerMenu(for: selected)
+                        Text("Действия выполняются только на этом устройстве.").font(.system(size: 9)).foregroundStyle(.white.opacity(0.4))
+                    }
                 }.padding(15).frame(maxWidth: .infinity, alignment: .leading).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                 if model.tvInspectionDeviceID == selected.id {
                     androidTVCard(for: selected)
@@ -1111,6 +1261,45 @@ struct MainView: View {
 
     private func statusPill(_ title: String, ok: Bool) -> some View {
         Label(title, systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill").font(.system(size: 9, weight: .medium)).foregroundStyle(ok ? mint : .orange).padding(.horizontal, 9).padding(.vertical, 7).background(.white.opacity(0.04), in: Capsule())
+    }
+
+    private func devicePowerMenu(for device: Device) -> some View {
+        Menu {
+            Button("Обычная перезагрузка", systemImage: "arrow.clockwise") {
+                requestDevicePowerAction(device, title: "Обычная перезагрузка", args: ["reboot"], detail: "Android перезапустится и отключится от ADB на время загрузки.")
+            }
+            Menu("Перезагрузить в режим") {
+                Button("Recovery") { requestDevicePowerAction(device, title: "Перезагрузка в Recovery", args: ["reboot", "recovery"], detail: "Устройство перейдёт в recovery, если этот режим поддерживается.") }
+                Button("Bootloader / Fastboot") { requestDevicePowerAction(device, title: "Перезагрузка в Bootloader", args: ["reboot", "bootloader"], detail: "Устройство перейдёт в загрузчик, если этот режим поддерживается. Для возврата обычно выберите Start или выполните fastboot reboot.") }
+                Button("ADB Sideload") { requestDevicePowerAction(device, title: "Перезагрузка в ADB Sideload", args: ["reboot", "sideload"], detail: "Устройство перейдёт в sideload через recovery, если производитель это поддерживает. Для обычной загрузки выберите Reboot system в recovery.") }
+            }
+            Divider()
+            Button("Выключить устройство…", systemImage: "power", role: .destructive) {
+                requestDevicePowerAction(device, title: "Выключение устройства", args: ["shell", "reboot", "-p"], detail: "ADB отправит Android запрос на выключение. Поддержка зависит от производителя; после команды устройство отключится от ADB.")
+            }
+        } label: {
+            Label("Питание и режимы", systemImage: "power").font(.system(size: 11, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .disabled(!device.isOnline || model.isBusy)
+    }
+
+    private func requestDevicePowerAction(_ device: Device, title: String, args: [String], detail: String) {
+        guard device.isOnline, model.devices.contains(where: { $0.id == device.id && $0.isOnline }) else {
+            model.output = "Устройство \(device.id) сейчас не подключено. Обновите список устройств."
+            return
+        }
+        let command = "adb -s \(device.id) " + args.joined(separator: " ")
+        confirmAction = PendingAction(title: "\(title)?", message: "Устройство: \(device.model) (\(device.id)).\nКоманда: \(command).\n\(detail)\n\nДействие может прервать текущие операции на телефоне. Оно не разблокирует загрузчик, не прошивает устройство и не выполняет сброс данных.", run: {
+            model.run(args, device: device.id, status: "\(title)…") { result in
+                switch result {
+                case .success(let text):
+                    model.output = "Запрос «\(title.lowercased())» успешно передан устройству \(device.id). Фактическая доступность режима зависит от Android и производителя.\n\(text)"
+                case .failure(let error):
+                    model.output = "Не удалось выполнить «\(title.lowercased())» на \(device.id): \(error.localizedDescription)"
+                }
+            }
+        })
     }
 
     private func androidTVCard(for device: Device) -> some View {
@@ -1251,14 +1440,52 @@ struct MainView: View {
 
     private var transferView: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Локальная передача между Mac и Android через ADB push/pull.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.55))
+            Text("Передача файлов и установка приложений на явно выбранное ADB-устройство.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.55))
             HStack(spacing: 16) {
                 transferTile(title: "НА УСТРОЙСТВО", icon: "arrow.up.doc", subtitle: "Выберите файл на Mac", action: { pickFile() })
                 Image(systemName: "arrow.left.arrow.right").foregroundStyle(mint).font(.system(size: 20, weight: .bold))
                 transferTile(title: "С УСТРОЙСТВА", icon: "arrow.down.doc", subtitle: "Скопировать из /sdcard/Download", action: { pullFile() })
             }
+            apkInstallCard
             VStack(alignment: .leading, spacing: 10) { Text("ЖУРНАЛ ПЕРЕДАЧИ").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.2).foregroundStyle(.white.opacity(0.4)); terminalOutput }
         }
+    }
+
+    private var apkInstallCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                Image(systemName: "shippingbox.fill").foregroundStyle(mint)
+                Text("УСТАНОВКА APK").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.1).foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                Label(model.selected?.isOnline == true ? "\(model.selected?.model ?? "Android") · подключено" : "Нет подключённого устройства", systemImage: model.selected?.isOnline == true ? "checkmark.circle.fill" : "exclamationmark.circle")
+                    .font(.system(size: 9, weight: .medium)).foregroundStyle(model.selected?.isOnline == true ? mint : .orange)
+            }
+            Text("Выберите APK на Mac. Перед установкой ADBOLT покажет устройство, файл и контрольную сумму; Android сам проверит совместимость и подпись.")
+                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.48)).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button { chooseAPKForInstallation() } label: { Label(selectedAPKFile == nil ? "Выбрать APK…" : "Выбрать другой…", systemImage: "doc.badge.plus") }
+                    .buttonStyle(.bordered).disabled(model.isBusy || model.selected?.isOnline != true)
+                if let file = selectedAPKFile {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(file.url.lastPathComponent).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                        Text("\(file.sizeDescription) · SHA-256 \(file.sha256.prefix(16))…")
+                            .font(.system(size: 8, design: .monospaced)).foregroundStyle(.white.opacity(0.4)).textSelection(.enabled)
+                    }
+                    Spacer(minLength: 4)
+                    Button { requestAPKInstall(file) } label: { Label("Установить…", systemImage: "square.and.arrow.down") }
+                        .buttonStyle(.borderedProminent).tint(mint).foregroundStyle(bg).disabled(model.isBusy || model.selected?.isOnline != true)
+                }
+            }
+            Toggle("Обновить, если такое приложение уже установлено", isOn: $replaceExistingAPK)
+                .font(.system(size: 10)).toggleStyle(.checkbox).disabled(model.isBusy)
+            Text(replaceExistingAPK
+                 ? "При совпадении package ID ADB заменит приложение без предварительного удаления. Обновление возможно только при совместимой подписи и версии; данные обычно сохраняются."
+                 : "Обычная установка не заменяет уже установленное приложение. При конфликте ADB откажет, сохранив текущую версию.")
+                .font(.system(size: 9)).foregroundStyle(.white.opacity(0.42)).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(15).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(mint.opacity(0.15), lineWidth: 1))
     }
     private func transferTile(title: String, icon: String, subtitle: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { VStack(alignment: .leading, spacing: 15) { Image(systemName: icon).font(.system(size: 23)).foregroundStyle(mint); Text(title).font(.system(size: 10, weight: .bold, design: .monospaced)).tracking(1); Text(subtitle).font(.system(size: 11)).foregroundStyle(.white.opacity(0.45)); Spacer(); Text("Выбрать файл  ↗").font(.system(size: 11, weight: .bold)).foregroundStyle(mint) }.padding(18).frame(maxWidth: .infinity, minHeight: 190, alignment: .leading).background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.07), lineWidth: 1)) }.buttonStyle(.plain)
@@ -1271,16 +1498,6 @@ struct MainView: View {
                 commandPreset("Сведения", command: "getprop ro.product.model", icon: "info.circle")
                 commandPreset("Логи", command: "logcat -d -t 120", icon: "doc.text")
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("ПЕРЕЗАГРУЗКА В РЕЖИМ").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.2).foregroundStyle(.white.opacity(0.4))
-                HStack(spacing: 9) {
-                    rebootButton("Обычная", mode: nil, note: "Перезапуск Android")
-                    rebootButton("Recovery", mode: "recovery", note: "Среда восстановления")
-                    rebootButton("Bootloader", mode: "bootloader", note: "Fastboot, если поддерживается")
-                    rebootButton("Sideload", mode: "sideload", note: "Режим установки через recovery")
-                }
-                Text("Возврат: в bootloader выберите Start или выполните fastboot reboot; из recovery выберите Reboot system. Доступность зависит от производителя и сборки.").font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
-            }.padding(15).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
             HStack(spacing: 0) {
                 Text("adb shell").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(mint).padding(.horizontal, 14)
                 TextField("Введите команду…", text: $command).textFieldStyle(.plain).font(.system(size: 12, design: .monospaced)).onSubmit { submitCommand() }
@@ -1297,22 +1514,12 @@ struct MainView: View {
         }.buttonStyle(.plain)
     }
 
-    private func rebootButton(_ title: String, mode: String?, note: String) -> some View {
-        Button {
-            let target = model.selected
-            guard let device = target, device.isOnline else { model.output = "Выберите подключённое устройство со статусом device."; return }
-            let args = mode.map { ["reboot", $0] } ?? ["reboot"]
-            confirmAction = PendingAction(title: "Перезагрузить: \(title)?", message: "Устройство: \(device.model) (\(device.id)). \(note). Доступность режима зависит от производителя. Эта команда только переключает режим; разблокировка и прошивка не выполняются.", run: {
-                model.perform(args, device: device.id, label: "Запрос перезагрузки в режим \(title)")
-            })
-        } label: { VStack(alignment: .leading, spacing: 6) { Label(title, systemImage: mode == nil ? "arrow.clockwise" : "arrow.trianglehead.2.clockwise.rotate.90").font(.system(size: 10, weight: .semibold)); Text(note).font(.system(size: 9)).foregroundStyle(.white.opacity(0.4)) }.frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9)).foregroundStyle(.white.opacity(0.84)) }.buttonStyle(.plain)
-    }
-
     private var maintenanceView: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Обслуживание без «магических» RAM-очистителей и рискованных твик-паков.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.52))
             HStack(spacing: 14) {
                 maintenanceCard("Перезапустить ADB", detail: "Перезапуск локального ADB сервера", icon: "arrow.clockwise", action: { model.restartADBServer() })
+                maintenanceCard("Хранилище Android", detail: "Открыть штатные средства проверки и очистки", icon: "internaldrive", action: { openAndroidStorageSettings() })
             }
             VStack(alignment: .leading, spacing: 10) {
                 HStack { Text("КЕШ ПРИЛОЖЕНИЙ").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.2).foregroundStyle(.white.opacity(0.4)); Spacer(); Button("Загрузить список") { if let id = model.selectedID { model.loadCacheTargets(device: id) } }.buttonStyle(.bordered).disabled(model.selectedID == nil || model.isBusy) }
@@ -1338,6 +1545,7 @@ struct MainView: View {
                     }
                 }
             }.padding(15).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+            animationSettingsCard
             Text("ДИАГНОСТИЧЕСКИЕ ЛАЙФХАКИ").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.2).foregroundStyle(.white.opacity(0.4))
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 diagnosticAction("Состояние батареи", command: "dumpsys battery", detail: "Уровень, температура и состояние зарядки", icon: "battery.100")
@@ -1345,10 +1553,45 @@ struct MainView: View {
                 diagnosticAction("Текущий профиль", command: "am get-current-user", detail: "ID Android-пользователя, активного сейчас", icon: "person.crop.circle")
                 diagnosticAction("Активность экрана", command: "dumpsys power", detail: "Состояние питания и дисплея", icon: "display")
             }
-            infoBanner(icon: "memorychip", title: "Чистка оперативной памяти не нужна", text: "Android автоматически управляет RAM. Принудительное завершение процессов обычно ухудшает скорость и расход батареи.", tint: .cyan)
+            infoBanner(icon: "memorychip", title: "RAM не нужно чистить вручную", text: "Android сам управляет памятью. Принудительное завершение процессов не ускоряет устройство и может замедлить повторный запуск приложений.", tint: .cyan)
+            infoBanner(icon: "sparkles", title: "Без обещаний ускорения", text: "Доступное действие меняет только длительность анимаций интерфейса. Оно может сделать переходы короче, но не ускоряет процессор, запуск приложений или передачу файлов.", tint: .cyan)
             infoBanner(icon: "trash.slash", title: "Пакеты управляются отдельно для профиля", text: "Команда ADB обычно скрывает пакет только для пользователя и не удаляет системный образ. В разделе «Приложения» можно отдельно просмотреть пакеты и восстановить их.", tint: .orange)
             terminalOutput
         }
+    }
+
+    private var animationSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("АНИМАЦИИ ИНТЕРФЕЙСА").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1.1).foregroundStyle(.white.opacity(0.48))
+                Spacer()
+                Text(model.selected?.isOnline == true ? (model.selected?.model ?? "Android") : "Нет выбранного устройства")
+                    .font(.system(size: 9)).foregroundStyle(model.selected?.isOnline == true ? mint : .orange)
+            }
+            Text("Сократить три системные анимации до 0,5×. Изменение затрагивает только визуальные переходы; исходные значения сохраняются в памяти приложения для возврата.")
+                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.48)).fixedSize(horizontal: false, vertical: true)
+            if !model.animationSettingsSnapshot.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(["window_animation_scale", "transition_animation_scale", "animator_duration_scale"], id: \.self) { key in
+                        Text("\(key): \(model.animationSettingsSnapshot[key] ?? "не прочитано")")
+                            .font(.system(size: 8, design: .monospaced)).foregroundStyle(.white.opacity(0.38))
+                    }
+                }
+            }
+            Text(model.animationSettingsStatus).font(.system(size: 9)).foregroundStyle(.white.opacity(0.5)).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Считать исходные настройки") {
+                    if let device = model.selected, device.isOnline { model.inspectAnimationSettings(deviceID: device.id) }
+                }.buttonStyle(.bordered).disabled(model.selected?.isOnline != true || model.isBusy)
+                Button("Установить 0,5×…") { requestAnimationChange(restore: false) }
+                    .buttonStyle(.borderedProminent).tint(mint).foregroundStyle(bg)
+                    .disabled(model.animationSettingsDeviceID != model.selectedID || model.animationSettingsSnapshot.count != 3 || model.isBusy)
+                Button("Вернуть исходные…") { requestAnimationChange(restore: true) }
+                    .buttonStyle(.bordered)
+                    .disabled(model.animationSettingsDeviceID != model.selectedID || model.animationSettingsSnapshot.count != 3 || model.isBusy)
+            }
+        }
+        .padding(15).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var firmwareView: some View {
@@ -1710,9 +1953,64 @@ struct MainView: View {
     }
 
     private func pickFile() {
-        guard let device = model.selectedID else { model.output = "Сначала подключите и выберите устройство."; return }
+        guard let device = model.selected, device.isOnline else { model.output = "Сначала подключите и выберите устройство."; return }
         let panel = NSOpenPanel(); panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { model.perform(["push", url.path, "/sdcard/Download/" + url.lastPathComponent], device: device, label: "Файл передан") }
+        panel.prompt = "Передать"
+        if panel.runModal() == .OK, let url = panel.url { model.perform(["push", url.path, "/sdcard/Download/" + url.lastPathComponent], device: device.id, label: "Файл передан") }
+    }
+
+    private func chooseAPKForInstallation() {
+        guard let device = model.selected, device.isOnline else {
+            model.output = "Подключите устройство и выберите его в мониторе перед выбором APK."
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "Выберите Android APK"
+        panel.prompt = "Проверить файл"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .item]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let hasScopedAccess = url.startAccessingSecurityScopedResource()
+        defer { if hasScopedAccess { url.stopAccessingSecurityScopedResource() } }
+        guard url.pathExtension.lowercased() == "apk",
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize, size > 0 else {
+            selectedAPKFile = nil
+            model.output = "Выберите существующий файл APK. Каталоги, пустые файлы и другие форматы не принимаются."
+            return
+        }
+        do {
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            selectedAPKFile = APKFileSelection(url: url, byteCount: Int64(size), sha256: hash)
+            model.output = "APK проверен локально: \(url.lastPathComponent) • \(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)) • \(device.model) (\(device.id)). Установка начнётся только после отдельного подтверждения."
+        } catch {
+            selectedAPKFile = nil
+            model.output = "Не удалось прочитать APK: \(error.localizedDescription)"
+        }
+    }
+
+    private func requestAPKInstall(_ file: APKFileSelection) {
+        guard let device = model.selected, device.isOnline else {
+            model.output = "Установка отменена: выберите подключённое устройство."
+            return
+        }
+        guard FileManager.default.fileExists(atPath: file.url.path) else {
+            selectedAPKFile = nil
+            model.output = "Файл больше недоступен. Выберите APK заново."
+            return
+        }
+        let mode = replaceExistingAPK ? "установить или заменить существующую версию с тем же package ID" : "установить без замены уже установленного приложения"
+        let conflict = replaceExistingAPK
+            ? "При несовпадающей подписи или неподдерживаемом откате Android отклонит замену. ADBOLT не удаляет существующее приложение заранее."
+            : "Если приложение с таким package ID уже установлено, ADB сообщит о конфликте; установленная версия останется на месте."
+        let message = "Устройство: \(device.model) (\(device.id)).\nДействие: \(mode).\nФайл: \(file.url.lastPathComponent).\nПуть: \(file.url.path).\nРазмер: \(file.sizeDescription).\nSHA-256: \(file.sha256).\n\nADBOLT не требует дополнительных Android SDK Build Tools. Идентификатор пакета заранее не считывался; Android проверит APK, подпись и совместимость при установке. \(conflict)"
+        confirmAction = PendingAction(title: "Подтвердите установку APK", message: message, run: {
+            model.installAPKFile(file, deviceID: device.id, replaceExisting: replaceExistingAPK)
+        })
     }
 
     private func requestCleanYourTVInstall(_ apk: CleanYourTVAPKInfo, device: Device) {
@@ -1747,7 +2045,36 @@ struct MainView: View {
         guard let device = model.selected, device.isOnline else { model.output = "Выберите подключённое устройство."; return }
         let packages = model.selectedCachePackages.sorted()
         guard !packages.isEmpty else { model.output = "Сначала выберите приложения из загруженного списка."; return }
-        confirmAction = PendingAction(title: "Очистить только доступный кеш?", message: "Устройство: \(device.model) (\(device.id)). Выбрано: \(packages.joined(separator: ", ")). Будут удалены только файлы cache/ у приложений, где Android разрешает run-as. Основные данные и настройки приложения не очищаются. Для остальных приложений откройте системные настройки приложения и нажмите «Очистить кеш» вручную.", run: { model.clearSelectedCaches(device: device.id) })
+        confirmAction = PendingAction(title: "Очистить только выбранный кеш?", message: "Устройство: \(device.model) (\(device.id)). Выбрано приложений: \(packages.joined(separator: ", ")). Будут удалены только временные файлы cache/ у этих приложений, где Android разрешает ADB run-as. Данные, настройки и личные файлы не очищаются; пакетные или недоступные каталоги пропускаются.", run: { model.clearSelectedCaches(device: device.id) })
+    }
+    private func requestAnimationChange(restore: Bool) {
+        guard let device = model.selected, device.isOnline,
+              model.animationSettingsDeviceID == device.id,
+              model.animationSettingsSnapshot.count == 3 else {
+            model.animationSettingsStatus = "Сначала считайте все три исходных значения на выбранном устройстве."
+            return
+        }
+        let keys = ["window_animation_scale", "transition_animation_scale", "animator_duration_scale"]
+        let values = keys.map { "\($0) = \(model.animationSettingsSnapshot[$0] ?? "неизвестно")" }.joined(separator: "\n")
+        let action = restore ? "вернуть три сохранённых исходных значения" : "установить 0,5× для трёх системных анимаций"
+        let result = restore
+            ? "Это вернёт прочитанные значения. Приложения и данные не меняются."
+            : "Станут короче только визуальные переходы. Скорость процессора, работы приложений и загрузки не меняется. Исходные значения можно вернуть кнопкой «Вернуть исходные»."
+        confirmAction = PendingAction(title: restore ? "Восстановить исходные анимации?" : "Сократить анимации?", message: "Устройство: \(device.model) (\(device.id)).\nДействие: \(action).\nСохранённые значения:\n\(values)\n\n\(result)", run: {
+            if restore { model.restoreAnimationSettings(deviceID: device.id) }
+            else { model.setReducedAnimations(deviceID: device.id) }
+        })
+    }
+    private func openAndroidStorageSettings() {
+        guard let device = model.selected, device.isOnline else { model.output = "Выберите подключённое устройство."; return }
+        model.run(["shell", "am", "start", "-a", "android.settings.INTERNAL_STORAGE_SETTINGS"], device: device.id, status: "Открываю штатные настройки хранилища…") { result in
+            switch result {
+            case .success(let text) where text.localizedCaseInsensitiveContains("Error:"):
+                model.output = "Android не предоставил страницу хранилища на \(device.id). Проверьте хранилище через настройки устройства.\n\(text)"
+            case .success(let text): model.output = "Открыта штатная страница хранилища для \(device.model) (\(device.id)). Очистку выберите на Android.\n\(text)"
+            case .failure(let error): model.output = "Не удалось открыть штатное хранилище: \(error.localizedDescription)"
+            }
+        }
     }
     private func openSelectedAppSettings() {
         guard let device = model.selected, device.isOnline, let package = model.selectedCachePackages.first,

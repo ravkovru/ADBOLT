@@ -1754,14 +1754,17 @@ struct MainView: View {
     private func appSummary(_ package: String, status: String, compact: Bool) -> some View {
         let info = appPresentation(package)
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) { Text(info.russianName).font(.system(size: compact ? 10 : 11, weight: .semibold)); if !info.verified { Text("название не определено").font(.system(size: 8)).foregroundStyle(.orange.opacity(0.8)) } }
+            HStack(spacing: 6) {
+                Text(info.russianName).font(.system(size: compact ? 10 : 11, weight: .semibold))
+                if !info.verified { Text("нет в каталоге").font(.system(size: 8)).foregroundStyle(.orange.opacity(0.8)) }
+            }
             Text(info.description).font(.system(size: 9)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
             Text("\(package) • \(status)").font(.system(size: 8, design: .monospaced)).foregroundStyle(.white.opacity(0.34)).lineLimit(1)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func appPresentation(_ package: String) -> AppPresentation {
-        Self.knownApplications[package] ?? AppPresentation(russianName: "Название не определено", description: "ADB не вернул локализованное описание этого приложения.", symbol: "app.dashed", verified: false)
+        Self.knownApplications[package] ?? AppPresentation(russianName: "Название не определено", description: "Для этого package ID пока нет проверенной подписи в локальном каталоге.", symbol: "app.dashed", verified: false)
     }
 
     private func appKind(_ package: String) -> String {
@@ -1772,6 +1775,98 @@ struct MainView: View {
     }
 
     private static let knownApplications: [String: AppPresentation] = [
+        "android": .init(russianName: "Система Android", description: "Базовый пакет операционной системы Android.", symbol: "cpu", verified: true),
+        "android.auto_generated_rro_product__": .init(russianName: "Ресурсы продукта Android", description: "Системное наложение ресурсов конфигурации устройства.", symbol: "square.stack.3d.up", verified: true),
+        "android.auto_generated_rro_vendor__": .init(russianName: "Ресурсы производителя Android", description: "Системное наложение ресурсов производителя устройства.", symbol: "square.stack.3d.up", verified: true),
+        "android.autoinstalls.config.samsung": .init(russianName: "Конфигурация приложений Samsung", description: "Конфигурация предустановки приложений Samsung.", symbol: "slider.horizontal.3", verified: true),
+        "com.android.apps.tag": .init(russianName: "Теги NFC", description: "Системный компонент чтения и записи NFC-тегов.", symbol: "wave.3.right", verified: true),
+        "com.android.appsearch.aiseal.config": .init(russianName: "Конфигурация поиска Android", description: "Системные ресурсы поиска приложений Android.", symbol: "magnifyingglass", verified: true),
+        "com.android.avatarpicker": .init(russianName: "Выбор изображения профиля", description: "Системный экран выбора аватара пользователя.", symbol: "person.crop.circle", verified: true),
+        "com.android.backupconfirm": .init(russianName: "Подтверждение резервного копирования", description: "Системное подтверждение операции резервного копирования.", symbol: "externaldrive", verified: true),
+        "com.android.bips": .init(russianName: "Служба печати Android", description: "Системная служба печати и поиска принтеров.", symbol: "printer", verified: true),
+        "com.android.bookmarkprovider": .init(russianName: "Закладки Android", description: "Системный поставщик закладок браузера.", symbol: "bookmark", verified: true),
+        "com.android.calllogbackup": .init(russianName: "Резервная копия журнала звонков", description: "Системный компонент резервного копирования журнала вызовов.", symbol: "phone.arrow.up.right", verified: true),
+        "com.android.camera2": .init(russianName: "Камера Android", description: "Стандартное приложение камеры Android.", symbol: "camera", verified: true),
+        "com.android.carrierconfig": .init(russianName: "Настройки оператора связи", description: "Параметры мобильной сети и оператора.", symbol: "antenna.radiowaves.left.and.right", verified: true),
+        "com.android.carrierdefaultapp": .init(russianName: "Служба оператора связи", description: "Системный компонент функций оператора мобильной связи.", symbol: "simcard", verified: true),
+        "com.android.companiondevicemanager": .init(russianName: "Подключение устройств-компаньонов", description: "Системное сопряжение часов и других устройств-компаньонов.", symbol: "point.3.connected.trianglepath.dotted", verified: true),
+        "com.android.credentialmanager": .init(russianName: "Менеджер учётных данных", description: "Системный выбор паролей и ключей доступа.", symbol: "key.horizontal", verified: true),
+        "com.android.dreams.basic": .init(russianName: "Заставка Android", description: "Системная заставка для режима ожидания.", symbol: "sparkles", verified: true),
+        "com.android.externalstorage": .init(russianName: "Внешнее хранилище Android", description: "Системный доступ приложений к общим файлам устройства.", symbol: "externaldrive", verified: true),
+        "com.android.hotspot2.osulogin": .init(russianName: "Вход в сеть Passpoint", description: "Системный вход в совместимые Wi‑Fi-сети Passpoint.", symbol: "wifi", verified: true),
+        "com.android.htmlviewer": .init(russianName: "Просмотр HTML", description: "Системный просмотрщик HTML-документов.", symbol: "chevron.left.forwardslash.chevron.right", verified: true),
+        "com.android.inputdevices": .init(russianName: "Устройства ввода Android", description: "Системная поддержка клавиатур, мышей и других устройств ввода.", symbol: "keyboard", verified: true),
+        "com.android.inputmethod.latin": .init(russianName: "Клавиатура Android", description: "Стандартная экранная клавиатура AOSP.", symbol: "keyboard", verified: true),
+        "com.android.keychain": .init(russianName: "Хранилище сертификатов Android", description: "Системное управление сертификатами и ключами.", symbol: "key.horizontal", verified: true),
+        "com.android.location.fused": .init(russianName: "Служба геолокации Android", description: "Системный поставщик данных о местоположении.", symbol: "location", verified: true),
+        "com.android.managedprovisioning": .init(russianName: "Настройка рабочего профиля", description: "Системная настройка управляемых профилей устройства.", symbol: "person.2.badge.gearshape", verified: true),
+        "com.android.mms.service": .init(russianName: "Служба MMS", description: "Системная отправка и получение мультимедийных сообщений.", symbol: "message", verified: true),
+        "com.android.nfc": .init(russianName: "Служба NFC", description: "Системное управление бесконтактной связью NFC.", symbol: "wave.3.right", verified: true),
+        "com.android.pacprocessor": .init(russianName: "Настройка прокси-сервера", description: "Системная обработка конфигураций сетевого прокси.", symbol: "network", verified: true),
+        "com.android.permissioncontroller": .init(russianName: "Разрешения Android", description: "Системное управление разрешениями приложений.", symbol: "hand.raised", verified: true),
+        "com.android.printspooler": .init(russianName: "Очередь печати Android", description: "Системная очередь заданий печати.", symbol: "printer", verified: true),
+        "com.android.providers.blockednumber": .init(russianName: "Заблокированные номера", description: "Системное хранилище списка заблокированных номеров.", symbol: "phone.down", verified: true),
+        "com.android.providers.calendar": .init(russianName: "Хранилище календаря Android", description: "Системные данные календарей и событий.", symbol: "calendar", verified: true),
+        "com.android.providers.contacts": .init(russianName: "Хранилище контактов Android", description: "Системные данные контактов и адресных книг.", symbol: "person.crop.rectangle.stack", verified: true),
+        "com.android.providers.partnerbookmarks": .init(russianName: "Закладки партнёров Android", description: "Системный источник предустановленных закладок.", symbol: "bookmark", verified: true),
+        "com.android.providers.settings": .init(russianName: "Хранилище настроек Android", description: "Системное хранилище параметров устройства.", symbol: "gearshape", verified: true),
+        "com.android.providers.telephony": .init(russianName: "Хранилище телефонии Android", description: "Системные данные SMS, MMS и мобильной сети.", symbol: "simcard", verified: true),
+        "com.android.providers.userdictionary": .init(russianName: "Пользовательский словарь Android", description: "Системный словарь пользовательских слов для клавиатуры.", symbol: "text.book.closed", verified: true),
+        "com.android.server.telecom": .init(russianName: "Служба телефонных вызовов", description: "Системное управление звонками и аудиомаршрутизацией.", symbol: "phone", verified: true),
+        "com.android.sharedstoragebackup": .init(russianName: "Резервное копирование файлов", description: "Системный компонент резервного копирования общих файлов.", symbol: "externaldrive", verified: true),
+        "com.android.soundrecorder": .init(russianName: "Диктофон Android", description: "Стандартная запись звука Android.", symbol: "waveform", verified: true),
+        "com.android.stk": .init(russianName: "Служба SIM Toolkit", description: "Системный интерфейс сервисов SIM-карты.", symbol: "simcard", verified: true),
+        "com.android.storagemanager": .init(russianName: "Управление хранилищем Android", description: "Системные сведения о занятом и свободном месте.", symbol: "internaldrive", verified: true),
+        "com.android.vpndialogs": .init(russianName: "Диалоги VPN Android", description: "Системные запросы разрешений для VPN-подключений.", symbol: "lock.shield", verified: true),
+        "com.google.android.documentsui": .init(russianName: "Файлы Android", description: "Системный выбор файлов и папок.", symbol: "folder", verified: true),
+        "com.google.android.feedback": .init(russianName: "Отправка отзывов Google", description: "Системный компонент отправки отзывов и отчётов Google.", symbol: "bubble.left", verified: true),
+        "com.google.android.googlequicksearchbox": .init(russianName: "Поиск Google", description: "Поиск Google и голосовой помощник.", symbol: "magnifyingglass", verified: true),
+        "com.google.android.inputmethod.latin": .init(russianName: "Gboard", description: "Экранная клавиатура Google.", symbol: "keyboard", verified: true),
+        "com.google.android.packageinstaller": .init(russianName: "Установщик приложений Android", description: "Системный интерфейс установки APK и управления пакетами.", symbol: "square.and.arrow.down", verified: true),
+        "com.google.android.tts": .init(russianName: "Синтез речи Google", description: "Системный синтез речи для чтения текста вслух.", symbol: "speaker.wave.2", verified: true),
+        "com.google.android.webview": .init(russianName: "Android System WebView", description: "Системный компонент показа веб-страниц внутри приложений.", symbol: "globe", verified: true),
+        "com.google.android.apps.messaging": .init(russianName: "Сообщения Google", description: "Приложение SMS и RCS-сообщений Google.", symbol: "message", verified: true),
+        "com.google.android.apps.photos": .init(russianName: "Google Фото", description: "Просмотр и управление фотографиями и видео.", symbol: "photo", verified: true),
+        "com.google.android.apps.tachyon": .init(russianName: "Google Meet", description: "Видеозвонки и встречи Google Meet.", symbol: "video", verified: true),
+        "com.google.android.apps.wellbeing": .init(russianName: "Цифровое благополучие", description: "Экранное время, режимы фокусировки и сна.", symbol: "hourglass", verified: true),
+        "com.google.android.apps.youtube.music": .init(russianName: "YouTube Music", description: "Музыка и подкасты YouTube.", symbol: "music.note", verified: true),
+        "com.google.android.dialer": .init(russianName: "Телефон Google", description: "Телефонные вызовы и журнал звонков Google.", symbol: "phone", verified: true),
+        "com.google.android.syncadapters.contacts": .init(russianName: "Синхронизация контактов Google", description: "Синхронизация адресной книги с аккаунтом Google.", symbol: "person.crop.rectangle.stack", verified: true),
+        "com.google.android.syncadapters.calendar": .init(russianName: "Синхронизация календаря Google", description: "Синхронизация календарей с аккаунтом Google.", symbol: "calendar", verified: true),
+        "com.samsung.android.app.reminder": .init(russianName: "Напоминания Samsung", description: "Создание списков дел и напоминаний.", symbol: "checklist", verified: true),
+        "com.samsung.android.app.routines": .init(russianName: "Сценарии Bixby", description: "Автоматизация действий по времени и условиям.", symbol: "arrow.trianglehead.2.clockwise.rotate.90", verified: true),
+        "com.samsung.android.app.sharelive": .init(russianName: "Quick Share", description: "Передача файлов поблизости на совместимые устройства.", symbol: "square.and.arrow.up", verified: true),
+        "com.samsung.android.app.spage": .init(russianName: "Samsung Free", description: "Панель контента на главном экране Samsung.", symbol: "rectangle.grid.1x2", verified: true),
+        "com.samsung.android.app.smartcapture": .init(russianName: "Снимок экрана Samsung", description: "Системные инструменты снимков и записи экрана.", symbol: "viewfinder", verified: true),
+        "com.samsung.android.app.watchmanager": .init(russianName: "Galaxy Wearable", description: "Подключение и настройка носимых устройств Samsung.", symbol: "applewatch", verified: true),
+        "com.samsung.android.dialer": .init(russianName: "Телефон Samsung", description: "Звонки, контакты вызовов и журнал телефона.", symbol: "phone", verified: true),
+        "com.samsung.android.game.gamehome": .init(russianName: "Gaming Hub Samsung", description: "Игровая библиотека и игровые функции Samsung.", symbol: "gamecontroller", verified: true),
+        "com.samsung.android.game.gametools": .init(russianName: "Игровые инструменты Samsung", description: "Панель инструментов во время игры.", symbol: "gamecontroller", verified: true),
+        "com.samsung.android.honeyboard": .init(russianName: "Клавиатура Samsung", description: "Экранная клавиатура Samsung.", symbol: "keyboard", verified: true),
+        "com.samsung.android.kidsinstaller": .init(russianName: "Samsung Kids", description: "Детский режим и родительские ограничения Samsung.", symbol: "figure.and.child.holdinghands", verified: true),
+        "com.samsung.android.lool": .init(russianName: "Обслуживание устройства Samsung", description: "Сведения о батарее, хранилище и защите устройства.", symbol: "wrench.and.screwdriver", verified: true),
+        "com.samsung.android.mobileservice": .init(russianName: "Аккаунт Samsung", description: "Системные службы аккаунта Samsung.", symbol: "person.crop.circle", verified: true),
+        "com.samsung.android.oneconnect": .init(russianName: "SmartThings", description: "Подключение и управление устройствами умного дома.", symbol: "homekit", verified: true),
+        "com.samsung.android.samsungpass": .init(russianName: "Samsung Pass", description: "Сохранение и использование учётных данных Samsung.", symbol: "key.horizontal", verified: true),
+        "com.samsung.android.samsungpay": .init(russianName: "Samsung Wallet", description: "Платёжные и цифровые карты Samsung Wallet.", symbol: "wallet.pass", verified: true),
+        "com.samsung.android.samsungapps": .init(russianName: "Galaxy Store", description: "Магазин приложений и тем Samsung.", symbol: "bag", verified: true),
+        "com.samsung.android.shealth": .init(russianName: "Samsung Health", description: "Фитнес, активность и здоровье.", symbol: "heart", verified: true),
+        "com.samsung.android.sm.devicesecurity": .init(russianName: "Защита устройства Samsung", description: "Проверка безопасности устройства Samsung.", symbol: "shield.lefthalf.filled", verified: true),
+        "com.samsung.android.themestore": .init(russianName: "Galaxy Themes", description: "Темы, обои и оформление устройства Samsung.", symbol: "paintpalette", verified: true),
+        "com.samsung.android.voc": .init(russianName: "Samsung Members", description: "Поддержка, диагностика и сообщество Samsung Members.", symbol: "person.3", verified: true),
+        "com.sec.android.app.camera": .init(russianName: "Камера Samsung", description: "Фото- и видеосъёмка на устройстве Samsung.", symbol: "camera", verified: true),
+        "com.sec.android.app.popupcalculator": .init(russianName: "Калькулятор Samsung", description: "Калькулятор и конвертер единиц Samsung.", symbol: "plus.forwardslash.minus", verified: true),
+        "com.sec.android.app.samsungapps": .init(russianName: "Galaxy Store", description: "Магазин приложений и тем Samsung.", symbol: "bag", verified: true),
+        "com.sec.android.app.launcher": .init(russianName: "Главный экран Samsung", description: "Главный экран, папки и список приложений One UI.", symbol: "square.grid.3x3", verified: true),
+        "com.sec.android.gallery3d": .init(russianName: "Галерея Samsung", description: "Просмотр фотографий и видео.", symbol: "photo.on.rectangle", verified: true),
+        "com.sec.android.easyMover": .init(russianName: "Samsung Smart Switch", description: "Перенос данных на устройство Samsung.", symbol: "arrow.left.arrow.right", verified: true),
+        "org.telegram.messenger": .init(russianName: "Telegram", description: "Мессенджер Telegram.", symbol: "paperplane", verified: true),
+        "com.whatsapp": .init(russianName: "WhatsApp", description: "Мессенджер и звонки WhatsApp.", symbol: "message", verified: true),
+        "com.vkontakte.android": .init(russianName: "ВКонтакте", description: "Социальная сеть и сообщения ВКонтакте.", symbol: "person.2", verified: true),
+        "ru.yandex.music": .init(russianName: "Яндекс Музыка", description: "Музыка, подкасты и аудиокниги.", symbol: "music.note", verified: true),
+        "ru.yandex.yandexnavi": .init(russianName: "Яндекс Навигатор", description: "Автомобильная навигация и маршруты.", symbol: "location.north.line", verified: true),
+        "ru.dublgis.dgismobile": .init(russianName: "2ГИС", description: "Карта города, справочник организаций и навигация.", symbol: "map", verified: true),
+        "ru.nspk.mirpay": .init(russianName: "Mir Pay", description: "Бесконтактная оплата картами «Мир».", symbol: "creditcard", verified: true),
         "com.android.settings": .init(russianName: "Настройки Android", description: "Настройки устройства и установленных приложений.", symbol: "gearshape", verified: true),
         "com.android.systemui": .init(russianName: "Системный интерфейс Android", description: "Панель уведомлений, быстрые переключатели и системная навигация.", symbol: "rectangle.3.group", verified: true),
         "com.android.phone": .init(russianName: "Телефон Android", description: "Системные функции звонков и мобильной связи.", symbol: "phone", verified: true),
@@ -1784,7 +1879,6 @@ struct MainView: View {
         "com.google.android.gms": .init(russianName: "Сервисы Google Play", description: "Системные компоненты и службы Google для Android.", symbol: "g.circle", verified: true),
         "com.google.android.gm": .init(russianName: "Gmail", description: "Почтовое приложение Google.", symbol: "envelope", verified: true),
         "com.google.android.apps.maps": .init(russianName: "Google Карты", description: "Карты, маршруты и навигация.", symbol: "map", verified: true),
-        "com.google.android.apps.photos": .init(russianName: "Google Фото", description: "Просмотр и управление фотографиями и видео.", symbol: "photo", verified: true),
         "com.google.android.youtube": .init(russianName: "YouTube", description: "Просмотр видео и подписок YouTube.", symbol: "play.rectangle", verified: true),
         "com.android.chrome": .init(russianName: "Google Chrome", description: "Веб-браузер Google Chrome.", symbol: "globe", verified: true),
         "com.sec.android.app.myfiles": .init(russianName: "Мои файлы Samsung", description: "Файловый менеджер Samsung.", symbol: "folder", verified: true),

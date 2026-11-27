@@ -20,7 +20,7 @@ Native SwiftUI macOS utility for local Android device management over ADB.
 - Read-only Fastboot partition backup for selected boot/recovery images when the device implements `fastboot fetch`; failed or unsupported partitions are listed instead of reported as saved. This is not a full device backup.
 - ADB cache workflow lists installed apps from the selected Android profile. It opens the selected app's Android settings page for the normal cache-clearing flow; direct cache-only removal is offered only when `run-as` access is available.
 - Maintenance can open Android's own storage settings and read the three UI animation scales. The optional 0.5× setting shortens visual transitions only; the original values can be restored. It does not increase CPU speed or guarantee faster app operation. Android restricts access to many app cache/temp folders, so direct cleanup is limited to the selected app cache where `run-as` allows it; no broad temporary-file deletion is offered.
-- App and profile-management rows show Russian names and descriptions from an exact local package catalog, with unknown-name placeholders and system/user/disabled/profile state. Native SF Symbols are used as category icons; basic ADB does not expose the installed app's localized launcher label and icon as part of its package list.
+- App and cache rows use the same expanded exact-ID catalog for Android/AOSP, Samsung, Google, and common apps. Unknown IDs keep the honest “Название не определено” label and show that no verified catalog entry exists; labels are never guessed from package-name fragments. Basic `pm list packages` returns package IDs, not localized app labels, so coverage depends on the local catalog. Native SF Symbols are category icons rather than the app's actual launcher icon.
 - Diagnostic cards run against the selected device and show their result in the app without a confirmation dialog or a command transcript.
 - Custom firmware compatibility section. The app checks current official LineageOS and CalyxOS catalogs online, matches codename and (where the catalog publishes it) exact model number, and shows the source and check time. A missing or unreachable record is reported as unconfirmed.
 - Profile-scoped package hide/restore, package list export, and protection for key Android components.
@@ -78,6 +78,7 @@ The packaged `.app` and ZIP are ad-hoc signed development builds, not signed wit
 ## Sources
 
 - Android Debug Bridge: <https://developer.android.com/tools/adb>
+- Android Package Manager shell `list packages` options and output: <https://android.googlesource.com/platform/frameworks/base/+/main/services/core/java/com/android/server/pm/PackageManagerShellCommand.java>
 - Android bootloader states and unlock/lock behavior: <https://source.android.com/docs/security/features/verifiedboot/device-state>
 - Fastbootd and partition fetch support/limits: <https://source.android.com/docs/core/architecture/bootloader/fastbootd>
 - Android device pairing and QR workflow: <https://developer.android.com/studio/run/device>
